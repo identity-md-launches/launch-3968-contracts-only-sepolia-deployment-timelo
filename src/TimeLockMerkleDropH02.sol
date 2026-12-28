@@ -8,6 +8,8 @@ import {BitMaps} from "@openzeppelin/contracts/utils/structs/BitMaps.sol";
 /// @title Secret Santa Hour 02 — Shepard Ascending: Twelve Semitones Without a Ceiling
 /// @notice Records the first successful caller per index during the fixed claim window.
 /// @dev The supplied leaf is opaque. A proof authenticates neither the caller nor the index.
+///      claim() requires a nonempty path, so the public root itself never passes as a leaf,
+///      and each leaf can be recorded at most once, so one tree entry yields one record.
 contract TimeLockMerkleDropH02 is ReentrancyGuard {
     using BitMaps for BitMaps.BitMap;
 
@@ -25,6 +27,7 @@ contract TimeLockMerkleDropH02 is ReentrancyGuard {
 
     BitMaps.BitMap private _claimed;
     mapping(uint256 index => ClaimRecord) private _records;
+    mapping(bytes32 leaf => bool) private _leafUsed;
 
     error NotYetUnlocked();
     error DropExpired();
@@ -77,16 +80,22 @@ contract TimeLockMerkleDropH02 is ReentrancyGuard {
         return MerkleProof.verify(proof, MERKLE_ROOT, leaf);
     }
 
-    /// @notice Records msg.sender without transferring any assets. Only the index is consumed.
+    function isLeafClaimed(bytes32 leaf) external view returns (bool) {
+        return _leafUsed[leaf];
+    }
+
+    /// @notice Records msg.sender without transferring any assets. Consumes the index and the leaf.
+    /// @dev An empty proof is refused: it would accept MERKLE_ROOT, a public value, as a leaf.
     function claim(uint256 index, bytes32 leaf, bytes32[] calldata proof) external {
         if (block.timestamp < UNLOCK_AT) revert NotYetUnlocked();
         if (block.timestamp >= EXPIRES_AT) revert DropExpired();
-        if (_claimed.get(index)) revert AlreadyClaimed();
-        if (!verifyLeaf(leaf, proof)) revert InvalidProof();
+        if (_claimed.get(index) || _leafUsed[leaf]) revert AlreadyClaimed();
+        if (proof.length == 0 || !verifyLeaf(leaf, proof)) revert InvalidProof();
 
         // The expiry check bounds the timestamp to a uint64.
         uint64 claimedAt = uint64(block.timestamp);
         _claimed.set(index);
+        _leafUsed[leaf] = true;
         _records[index] = ClaimRecord({claimant: msg.sender, claimedAt: claimedAt, leaf: leaf});
         emit DropClaimed(DROP_HOUR, index, msg.sender, leaf, claimedAt);
     }
