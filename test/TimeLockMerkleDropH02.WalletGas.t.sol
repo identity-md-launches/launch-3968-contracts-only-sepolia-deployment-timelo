@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import {TestTree} from "./utils/TestTree.sol";
 import {WalletGas} from "./utils/WalletGas.sol";
 import {TimeLockMerkleDropH02} from "../src/TimeLockMerkleDropH02.sol";
 
@@ -17,34 +18,33 @@ contract HeavyRecipient {
 
 /// @notice `sweepAfterExpiry` forwards all gas in a low-level call and branches on its result, and
 ///         `claim` is what every participant sends. Both must do the same at a wallet's estimate.
-contract Hour02WalletGasTest is WalletGas {
+contract Hour02WalletGasTest is WalletGas, TestTree {
     uint64 internal constant OPEN = 1798657200;
     uint64 internal constant END = 1798743600;
-    bytes32 internal constant ROOT = 0x2789c1024f4c00c579c435adf278769e2c8b386d15c0f19fdaf6175cc9311923;
     address internal constant OWNER = 0x293a101C65A367263141E0F354f1c6fCD190CEf3;
     address internal constant ALICE = address(0xA11CE);
 
     TimeLockMerkleDropH02 internal drop;
 
     function setUp() public {
-        drop = new TimeLockMerkleDropH02();
+        drop = _deployWithTestTree();
     }
 
     function test_ClaimAtUnlockSameAtWalletGas() public {
         vm.warp(OPEN);
-        assertSameAtWalletGas(ALICE, address(drop), abi.encodeCall(drop.claim, (0, ROOT, new bytes32[](0))));
+        assertSameAtWalletGas(ALICE, address(drop), abi.encodeCall(drop.claim, (0, _leaf(0), _proof(0))));
         // The helper leaves nothing changed.
         assertFalse(drop.isClaimed(0));
     }
 
     function test_ClaimAtLastSecondInFreshBucketSameAtWalletGas() public {
         vm.warp(OPEN);
-        drop.claim(1, ROOT, new bytes32[](0));
+        drop.claim(1, _leaf(1), _proof(1));
         vm.warp(END - 1);
         // Same bitmap word already dirty, and a fresh word far away.
-        assertSameAtWalletGas(ALICE, address(drop), abi.encodeCall(drop.claim, (2, ROOT, new bytes32[](0))));
+        assertSameAtWalletGas(ALICE, address(drop), abi.encodeCall(drop.claim, (2, _leaf(2), _proof(2))));
         assertSameAtWalletGas(
-            ALICE, address(drop), abi.encodeCall(drop.claim, (type(uint256).max, ROOT, new bytes32[](0)))
+            ALICE, address(drop), abi.encodeCall(drop.claim, (type(uint256).max, _leaf(3), _proof(3)))
         );
     }
 

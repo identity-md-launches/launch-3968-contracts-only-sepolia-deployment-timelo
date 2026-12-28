@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {Test} from "forge-std/Test.sol";
+import {TestTree} from "./utils/TestTree.sol";
 import {TimeLockMerkleDropH02} from "../src/TimeLockMerkleDropH02.sol";
 
 /// @dev A recipient that refuses ETH, so failed sweeps are part of the sequences.
@@ -13,10 +13,9 @@ contract RejectingRecipient {
 
 /// @notice Drives the drop with forward-only time, several claimants, deposits and sweeps.
 ///         Every call predicts its outcome from the brief and counts any disagreement.
-contract DropHandler is Test {
+contract DropHandler is TestTree {
     uint64 internal constant OPEN = 1798657200;
     uint64 internal constant END = 1798743600;
-    bytes32 internal constant ROOT = 0x2789c1024f4c00c579c435adf278769e2c8b386d15c0f19fdaf6175cc9311923;
     address internal constant OWNER = 0x293a101C65A367263141E0F354f1c6fCD190CEf3;
 
     TimeLockMerkleDropH02 public immutable drop;
@@ -30,6 +29,8 @@ contract DropHandler is Test {
     mapping(uint256 => bool) public ghostClaimed;
     mapping(uint256 => address) public ghostClaimant;
     mapping(uint256 => uint64) public ghostClaimedAt;
+    mapping(uint256 => bytes32) public ghostLeaf;
+    mapping(bytes32 => bool) public ghostLeafUsed;
 
     uint256 public ghostDeposited;
     uint256 public ghostSwept;
@@ -83,25 +84,35 @@ contract DropHandler is Test {
         vm.warp(time);
     }
 
-    function claim(uint256 actorSeed, uint256 indexSeed, bool validLeaf, bytes32 otherLeaf) external {
+    /// @dev Half the calls carry a leaf's own path; the rest a broken path or a leaf it is not for.
+    function claim(uint256 actorSeed, uint256 indexSeed, uint256 leafSeed, uint8 kind, bytes32 noise) external {
         vm.warp(time);
         address actor = actors[actorSeed % actors.length];
         uint256 index = indices[indexSeed % indices.length];
-        bytes32 leaf = validLeaf || otherLeaf == ROOT ? ROOT : otherLeaf;
+        uint256 i = leafSeed % LEAVES;
+        bytes32 leaf = _leaf(i);
+        bytes32[] memory proof = _proof(i);
+        kind %= 8;
+        if (kind == 4) proof[uint256(noise) % 3] ^= bytes32(uint256(1) << (uint256(noise) >> 248));
+        else if (kind == 5) proof = _proof(i ^ 1);
+        else if (kind == 6) (leaf, proof) = (TREE_ROOT, new bytes32[](0));
+        else if (kind == 7) leaf = keccak256(abi.encode("not in the tree", noise));
 
         bytes4 expected;
         if (time < OPEN) expected = TimeLockMerkleDropH02.NotYetUnlocked.selector;
         else if (time >= END) expected = TimeLockMerkleDropH02.DropExpired.selector;
-        else if (ghostClaimed[index]) expected = TimeLockMerkleDropH02.AlreadyClaimed.selector;
-        else if (leaf != ROOT) expected = TimeLockMerkleDropH02.InvalidProof.selector;
+        else if (ghostClaimed[index] || ghostLeafUsed[leaf]) expected = TimeLockMerkleDropH02.AlreadyClaimed.selector;
+        else if (kind >= 4) expected = TimeLockMerkleDropH02.InvalidProof.selector;
 
         vm.prank(actor);
-        try drop.claim(index, leaf, new bytes32[](0)) {
+        try drop.claim(index, leaf, proof) {
             if (expected != bytes4(0)) ghostMismatches++;
             if (time < OPEN || time >= END) ghostClaimsOutsideWindow++;
             ghostClaimed[index] = true;
             ghostClaimant[index] = actor;
             ghostClaimedAt[index] = time;
+            ghostLeaf[index] = leaf;
+            ghostLeafUsed[leaf] = true;
             ghostClaims++;
         } catch (bytes memory reason) {
             if (expected == bytes4(0) || bytes4(reason) != expected) ghostMismatches++;
@@ -146,16 +157,15 @@ contract DropHandler is Test {
     }
 }
 
-contract Hour02InvariantTest is Test {
+contract Hour02InvariantTest is TestTree {
     uint64 internal constant OPEN = 1798657200;
     uint64 internal constant END = 1798743600;
-    bytes32 internal constant ROOT = 0x2789c1024f4c00c579c435adf278769e2c8b386d15c0f19fdaf6175cc9311923;
 
     TimeLockMerkleDropH02 internal drop;
     DropHandler internal handler;
 
     function setUp() public {
-        drop = new TimeLockMerkleDropH02();
+        drop = _deployWithTestTree();
         handler = new DropHandler(drop);
         vm.warp(handler.time());
 
@@ -203,7 +213,8 @@ contract Hour02InvariantTest is Test {
             if (expected) {
                 claimed++;
                 assertEq(claimant, handler.ghostClaimant(index), "claimant overwritten");
-                assertEq(leaf, ROOT);
+                assertEq(leaf, handler.ghostLeaf(index), "leaf overwritten");
+                assertTrue(drop.isLeafClaimed(leaf));
                 assertEq(claimedAt, handler.ghostClaimedAt(index), "claim time overwritten");
                 assertGe(claimedAt, OPEN);
                 assertLt(claimedAt, END);
@@ -216,6 +227,12 @@ contract Hour02InvariantTest is Test {
             if (index != 2) assertFalse(drop.isClaimed(2));
         }
         assertEq(claimed, handler.ghostClaims(), "one index claimed twice");
+
+        uint256 leavesUsed;
+        for (uint256 i; i < LEAVES; ++i) {
+            if (drop.isLeafClaimed(_leaf(i))) leavesUsed++;
+        }
+        assertEq(leavesUsed, claimed, "a record without its own tree leaf");
     }
 
     /// forge-config: default.invariant.runs = 256
@@ -224,7 +241,27 @@ contract Hour02InvariantTest is Test {
         assertEq(drop.symbol(), "TLMD02");
         assertEq(drop.UNLOCK_AT(), OPEN);
         assertEq(drop.EXPIRES_AT(), END);
-        assertEq(drop.MERKLE_ROOT(), ROOT);
+        assertEq(drop.MERKLE_ROOT(), TREE_ROOT);
         assertEq(drop.isWindowOpen(), block.timestamp >= OPEN && block.timestamp < END);
+    }
+
+    /// @dev The handler's claim really succeeds, and every kind of broken claim really fails.
+    function test_HandlerReachesSuccessAndEachRefusal() public {
+        handler.claim(0, 0, 0, 0, 0);
+        assertEq(handler.ghostFailedClaims(), 1, "locked");
+        handler.warpToEdge(1);
+        assertEq(handler.time(), OPEN);
+        for (uint8 kind = 4; kind < 8; ++kind) {
+            handler.claim(0, 0, 0, kind, bytes32(uint256(1)));
+        }
+        assertEq(handler.ghostFailedClaims(), 5, "broken paths");
+        for (uint256 i; i < handler.indexCount(); ++i) {
+            handler.claim(i, i, i, 0, 0);
+        }
+        assertEq(handler.ghostClaims(), handler.indexCount(), "every index claimed");
+        handler.claim(1, 0, 7, 0, 0);
+        assertEq(handler.ghostFailedClaims(), 6, "used index");
+        assertEq(handler.ghostMismatches(), 0);
+        invariant_RecordsAreFirstWriterAndNeverChange();
     }
 }
