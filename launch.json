@@ -1,0 +1,10 @@
+{
+  "kind": "evm_contracts",
+  "contracts": [
+    {
+      "contract": "TimeLockMerkleDropH02",
+      "constructorArgs": []
+    }
+  ],
+  "notes": "TimeLockMerkleDropH02 (TLMD02, totalSupply 0) is Hour 02 of the Secret Santa hourly time-lock Merkle drop on Sepolia. It takes no constructor arguments and deploys at any timestamp: DROP_HOUR 2, UNLOCK_AT 1798657200 (2026-12-30 19:00 UTC), EXPIRES_AT 1798743600 (2026-12-31 19:00 UTC, exclusive) and MERKLE_ROOT 0x2789c1024f4c00c579c435adf278769e2c8b386d15c0f19fdaf6175cc9311923 are constants in code. claim(index, leaf, proof) records the caller once per index and once per leaf inside that window and requires a nonempty proof, so the public root cannot be claimed as a leaf. The leaf is opaque and bound to neither index nor caller, so a record shows who submitted a tree entry first, not eligibility. The contract mints no tokens, charges no fees, pays nothing to claimants and has no pause, proxy, root change or ownership transfer. owner() is fixed in code as the launch owner 0x293a101C65A367263141E0F354f1c6fCD190CEf3, never the factory; its only power is sweepAfterExpiry(to), which sends any ETH the contract holds to the address it names once block.timestamp >= EXPIRES_AT."
+}
