@@ -48,6 +48,24 @@ contract Hour02WalletGasTest is WalletGas, TestTree {
         );
     }
 
+    /// @dev The owner's one-time rule and then a bound claim, on a two-entry (index, account) tree.
+    function test_LeafRuleAndBoundClaimSameAtWalletGas() public {
+        bytes32 mine = keccak256(bytes.concat(keccak256(abi.encode(uint256(7), ALICE))));
+        bytes32[] memory proof = new bytes32[](1);
+        proof[0] = keccak256(bytes.concat(keccak256(abi.encode(uint256(8), OWNER))));
+        bytes32 root = mine < proof[0] ? keccak256(abi.encode(mine, proof[0])) : keccak256(abi.encode(proof[0], mine));
+        drop = _deployWithRoot(root);
+        bytes memory setRule = abi.encodeCall(
+            drop.setLeafEncoding, (TimeLockMerkleDropH02.LeafEncoding.StandardIndexAccount, 7, ALICE, proof)
+        );
+        assertSameAtWalletGas(OWNER, address(drop), setRule);
+        vm.prank(OWNER);
+        (bool ok,) = address(drop).call(setRule);
+        assertTrue(ok);
+        vm.warp(OPEN);
+        assertSameAtWalletGas(ALICE, address(drop), abi.encodeCall(drop.claim, (7, mine, proof)));
+    }
+
     function test_SweepToEoaSameAtWalletGas() public {
         vm.deal(address(drop), 3 ether);
         vm.warp(END);

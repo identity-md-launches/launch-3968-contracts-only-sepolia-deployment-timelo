@@ -200,8 +200,8 @@ contract Hour02BoundaryTest is TestTree {
     }
 
     /// @dev The brief defines verifyLeaf as MerkleProof.verify, which cannot tell an internal node
-    ///      from a leaf. Whether claim() takes such a node is reported as a finding, not asserted
-    ///      here; what must hold either way is that it costs no real leaf its claim.
+    ///      from a leaf. A bound leaf rule refuses such a node (see the binding invariants); with
+    ///      opaque leaves what must hold either way is that it costs no real leaf its claim.
     function test_InternalNodeSubmissionNeverBlocksTheRealLeaves() public {
         vm.warp(OPEN);
         bytes32[] memory path = new bytes32[](2);
