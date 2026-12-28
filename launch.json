@@ -1,0 +1,10 @@
+{
+  "kind": "evm_contracts",
+  "contracts": [
+    {
+      "contract": "TimeLockMerkleDropH02",
+      "constructorArgs": []
+    }
+  ],
+  "notes": "Secret Santa Hour 02 (TLMD02) on Sepolia records one claim per index from 2026-12-30 19:00 UTC until 2026-12-31 19:00 UTC, excluding the expiry time. The contract fixes the Merkle root, claim window and owner in code. Claims mint no tokens and charge no fees. Only the fixed owner can sweep any ETH balance starting at expiry."
+}
